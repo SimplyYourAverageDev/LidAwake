@@ -58,6 +58,14 @@ private struct MenuContent: View {
 
         Divider()
 
+        Picker("When Lid Closes", selection: $controller.lidCloseAction) {
+            Text("Lock Screen").tag(LidCloseAction.lock)
+            Text("Stay Unlocked").tag(LidCloseAction.stayUnlocked)
+        }
+        .pickerStyle(.inline)
+
+        Divider()
+
         Picker("Turn Off on Battery Below", selection: $controller.batteryFloor) {
             Text("Never").tag(0)
             ForEach([10, 15, 20, 30], id: \.self) { Text("\($0)%").tag($0) }

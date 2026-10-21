@@ -19,5 +19,15 @@ toggle shows one admin prompt that installs `/etc/sudoers.d/lidawake`:
 `SleepDisabled` also disables macOS's low-battery and overheat emergency sleep, so while it is on
 the app turns itself off at a battery floor (default 15%, on battery only) and at critical thermal
 state. On lid close it saves the built-in panel brightness, sets it to 0 (private DisplayServices
-framework) and restores it when the lid opens, the feature turns off, or the app quits. Quitting the app, or SIGTERM/SIGINT/SIGHUP, restores normal sleep. A `kill -9` or crash
+framework) and restores it when the lid opens, the feature turns off, or the app quits.
+
+The "When Lid Closes" menu picks what happens to the screen lock:
+
+- **Lock Screen** locks immediately (private `SACLockScreenImmediate`) and turns the display off,
+  so opening the lid shows the lock screen.
+- **Stay Unlocked** (default) holds a `PreventUserIdleDisplaySleep` assertion while the lid is shut,
+  because the idle display-sleep timer would otherwise lock the screen. It is released when the
+  lid opens.
+
+Either way the Mac keeps running; locking doesn't pause apps. Quitting the app, or SIGTERM/SIGINT/SIGHUP, restores normal sleep. A `kill -9` or crash
 cannot; fix by hand with `sudo pmset -a disablesleep 0`.

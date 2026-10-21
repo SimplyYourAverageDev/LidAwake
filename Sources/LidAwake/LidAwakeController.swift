@@ -1,8 +1,17 @@
 import Foundation
+import IOKit.pwr_mgt
 import Observation
 import os
 
 private let log = Logger(subsystem: "com.andrewzhuang.LidAwake", category: "lid")
+
+/// What happens to the screen lock when the lid closes. Either way the backlight goes to zero.
+enum LidCloseAction: String, CaseIterable {
+    /// Lock immediately and turn the display off.
+    case lock
+    /// Keep the display from idling off so the screen never locks while the lid is shut.
+    case stayUnlocked
+}
 
 /// Owns the on/off state and the safety guards.
 ///
@@ -22,7 +31,12 @@ final class LidAwakeController {
         didSet { UserDefaults.standard.set(batteryFloor, forKey: "batteryFloor") }
     }
 
+    var lidCloseAction: LidCloseAction {
+        didSet { UserDefaults.standard.set(lidCloseAction.rawValue, forKey: "lidCloseAction") }
+    }
+
     private var monitor: Timer?
+    private var displayAssertion: IOPMAssertionID?
     private var lidWasClosed = false
 
     /// Brightness to restore when the lid opens. Persisted so a crash while the lid
@@ -34,6 +48,8 @@ final class LidAwakeController {
 
     init() {
         batteryFloor = UserDefaults.standard.object(forKey: "batteryFloor") as? Int ?? 15
+        lidCloseAction = UserDefaults.standard.string(forKey: "lidCloseAction")
+            .flatMap(LidCloseAction.init(rawValue:)) ?? .stayUnlocked
         if !PowerSystem.isLidClosed { restoreBrightness() }
         refresh()
 
@@ -58,7 +74,7 @@ final class LidAwakeController {
 
     /// Restores normal sleep; called on quit.
     func restoreNormalSleep() {
-        restoreBrightness()
+        undoLidClose()
         guard PowerSystem.isSleepDisabled else { return }
         PowerSystem.setSleepDisabledWithoutPrompt(false)
     }
@@ -82,7 +98,7 @@ final class LidAwakeController {
     }
 
     private func turnOff(note: String?) {
-        restoreBrightness()
+        undoLidClose()
         if PowerSystem.isSleepDisabled && !PowerSystem.setSleepDisabledWithoutPrompt(false) {
             statusNote = "Couldn't restore sleep. Run: sudo pmset -a disablesleep 0"
         } else {
@@ -113,7 +129,7 @@ final class LidAwakeController {
     private func tick() {
         // Something else (Terminal, another app) may have cleared the flag.
         guard PowerSystem.isSleepDisabled else {
-            restoreBrightness()
+            undoLidClose()
             refresh()
             return
         }
@@ -134,14 +150,13 @@ final class LidAwakeController {
             }
         } else if lidWasClosed {
             log.notice("lid opened")
-            restoreBrightness()
+            undoLidClose()
         }
         lidWasClosed = lidClosed
     }
 
     /// With SleepDisabled set, closing the lid leaves the panel lit, so turn the
-    /// backlight down to zero. Deliberately not `pmset displaysleepnow`: display sleep
-    /// triggers the screen lock, which makes reopening the lid look like a wake from sleep.
+    /// backlight down to zero, then lock or hold off display sleep per the user's choice.
     private func dimForClosedLid() {
         let current = PowerSystem.builtinBrightness()
         if brightnessBeforeLidClose == nil, let current {
@@ -149,6 +164,27 @@ final class LidAwakeController {
         }
         let zeroed = PowerSystem.setBuiltinBrightness(0)
         log.notice("lid closed; brightness was \(current ?? -1, privacy: .public), set to 0 ok=\(zeroed, privacy: .public)")
+
+        switch lidCloseAction {
+        case .lock:
+            let locked = PowerSystem.lockScreen()
+            PowerSystem.displaySleepNow()
+            log.notice("locked screen ok=\(locked, privacy: .public)")
+        case .stayUnlocked:
+            // Display sleep (idle timer or screen saver) would lock the screen.
+            if displayAssertion == nil {
+                displayAssertion = PowerSystem.preventDisplaySleep()
+            }
+            log.notice("holding display awake ok=\(self.displayAssertion != nil, privacy: .public)")
+        }
+    }
+
+    private func undoLidClose() {
+        if let id = displayAssertion {
+            PowerSystem.releaseAssertion(id)
+            displayAssertion = nil
+        }
+        restoreBrightness()
     }
 
     private func restoreBrightness() {

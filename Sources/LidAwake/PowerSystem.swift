@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import IOKit
 import IOKit.ps
+import IOKit.pwr_mgt
 
 /// Thin wrappers over the macOS power APIs this app needs.
 ///
@@ -74,6 +75,40 @@ enum PowerSystem {
     /// Removes the sudoers rule this app installed. Returns an error message, or nil on success.
     static func removeRule() -> String? {
         runAsAdmin("/bin/rm -f \(sudoersPath)", prompt: "LidAwake wants to remove its sleep permission rule.")
+    }
+
+    // MARK: Screen lock and display sleep
+
+    /// Locks the screen now, regardless of the "require password" setting.
+    /// Uses the private login framework (no public API exists). Returns success.
+    @discardableResult
+    static func lockScreen() -> Bool {
+        typealias Lock = @convention(c) () -> Int32
+        guard let login = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+              let symbol = dlsym(login, "SACLockScreenImmediate")
+        else { return false }
+        return unsafeBitCast(symbol, to: Lock.self)() == 0
+    }
+
+    /// Turns the display off now. Needs no privileges.
+    static func displaySleepNow() {
+        run("/usr/bin/pmset", ["displaysleepnow"])
+    }
+
+    /// Keeps the display (and screen saver) from idling off, which would lock the screen.
+    /// Returns an assertion ID to pass to `releaseAssertion`, or nil on failure.
+    static func preventDisplaySleep() -> IOPMAssertionID? {
+        var id = IOPMAssertionID(0)
+        let result = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "LidAwake: lid closed, staying unlocked" as CFString,
+            &id)
+        return result == kIOReturnSuccess ? id : nil
+    }
+
+    static func releaseAssertion(_ id: IOPMAssertionID) {
+        IOPMAssertionRelease(id)
     }
 
     // MARK: Built-in display brightness
