@@ -1,0 +1,22 @@
+# LidAwake
+
+Menu bar app: when on, closing the MacBook lid turns the screen off but the Mac keeps running.
+
+## Build
+
+    ./build.sh            # produces build/LidAwake.app
+    open build/LidAwake.app
+
+## How it works
+
+Lid-close sleep can only be blocked by the kernel `SleepDisabled` flag (`pmset -a disablesleep 1`),
+which needs root. The app runs `sudo -n /usr/bin/pmset -a disablesleep 0|1`, which works with no
+password when a sudoers rule allows exactly those two commands. If no such rule exists, the first
+toggle shows one admin prompt that installs `/etc/sudoers.d/lidawake`:
+
+    <you> ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
+
+`SleepDisabled` also disables macOS's low-battery and overheat emergency sleep, so while it is on
+the app turns itself off at a battery floor (default 15%, on battery only) and at critical thermal
+state. Quitting the app, or SIGTERM/SIGINT/SIGHUP, restores normal sleep. A `kill -9` or crash
+cannot; fix by hand with `sudo pmset -a disablesleep 0`.
