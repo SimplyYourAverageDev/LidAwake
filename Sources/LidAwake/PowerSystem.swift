@@ -17,14 +17,6 @@ enum PowerSystem {
 
     static var isLidClosed: Bool { rootDomainBool("AppleClamshellState") ?? false }
 
-    static var hasExternalDisplay: Bool {
-        var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return false }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return false }
-        return ids.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
-    }
-
     struct Battery {
         let percent: Int
         let isOnBattery: Bool
@@ -82,11 +74,6 @@ enum PowerSystem {
     /// Removes the sudoers rule this app installed. Returns an error message, or nil on success.
     static func removeRule() -> String? {
         runAsAdmin("/bin/rm -f \(sudoersPath)", prompt: "LidAwake wants to remove its sleep permission rule.")
-    }
-
-    /// Turns the display off now. Needs no privileges.
-    static func displaySleepNow() {
-        run("/usr/bin/pmset", ["displaysleepnow"])
     }
 
     // MARK: Built-in display brightness

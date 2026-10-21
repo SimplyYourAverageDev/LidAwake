@@ -140,7 +140,8 @@ final class LidAwakeController {
     }
 
     /// With SleepDisabled set, closing the lid leaves the panel lit, so turn the
-    /// backlight down to zero and ask for display sleep as well.
+    /// backlight down to zero. Deliberately not `pmset displaysleepnow`: display sleep
+    /// triggers the screen lock, which makes reopening the lid look like a wake from sleep.
     private func dimForClosedLid() {
         let current = PowerSystem.builtinBrightness()
         if brightnessBeforeLidClose == nil, let current {
@@ -148,10 +149,6 @@ final class LidAwakeController {
         }
         let zeroed = PowerSystem.setBuiltinBrightness(0)
         log.notice("lid closed; brightness was \(current ?? -1, privacy: .public), set to 0 ok=\(zeroed, privacy: .public)")
-        // Skipped with an external display so a clamshell setup isn't blanked.
-        if !PowerSystem.hasExternalDisplay {
-            PowerSystem.displaySleepNow()
-        }
     }
 
     private func restoreBrightness() {
