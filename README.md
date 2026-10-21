@@ -31,3 +31,9 @@ The "When Lid Closes" menu picks what happens to the screen lock:
 
 Either way the Mac keeps running; locking doesn't pause apps. Quitting the app, or SIGTERM/SIGINT/SIGHUP, restores normal sleep. A `kill -9` or crash
 cannot; fix by hand with `sudo pmset -a disablesleep 0`.
+
+## App icon
+
+`scripts/make-icon.sh` renders the pixel-art icon from `scripts/make-icon.swift` into
+`Resources/AppIcon.icns`. Every pixel is opaque on purpose: macOS 26+ shows full-bleed opaque
+icons as a normal squircle, but shrinks icons with transparent edges into a gray frame.
