@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+import os
+
+private let log = Logger(subsystem: "com.andrewzhuang.LidAwake", category: "lid")
 
 /// Owns the on/off state and the safety guards.
 ///
@@ -22,8 +25,16 @@ final class LidAwakeController {
     private var monitor: Timer?
     private var lidWasClosed = false
 
+    /// Brightness to restore when the lid opens. Persisted so a crash while the lid
+    /// is shut doesn't leave the panel stuck at zero on the next launch.
+    private var brightnessBeforeLidClose: Float? {
+        get { UserDefaults.standard.object(forKey: "brightnessBeforeLidClose") as? Float }
+        set { UserDefaults.standard.set(newValue, forKey: "brightnessBeforeLidClose") }
+    }
+
     init() {
         batteryFloor = UserDefaults.standard.object(forKey: "batteryFloor") as? Int ?? 15
+        if !PowerSystem.isLidClosed { restoreBrightness() }
         refresh()
 
         NotificationCenter.default.addObserver(
@@ -47,6 +58,7 @@ final class LidAwakeController {
 
     /// Restores normal sleep; called on quit.
     func restoreNormalSleep() {
+        restoreBrightness()
         guard PowerSystem.isSleepDisabled else { return }
         PowerSystem.setSleepDisabledWithoutPrompt(false)
     }
@@ -70,6 +82,7 @@ final class LidAwakeController {
     }
 
     private func turnOff(note: String?) {
+        restoreBrightness()
         if PowerSystem.isSleepDisabled && !PowerSystem.setSleepDisabledWithoutPrompt(false) {
             statusNote = "Couldn't restore sleep. Run: sudo pmset -a disablesleep 0"
         } else {
@@ -87,7 +100,7 @@ final class LidAwakeController {
     private func startMonitoring() {
         guard monitor == nil else { return }
         lidWasClosed = PowerSystem.isLidClosed
-        monitor = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        monitor = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
     }
@@ -100,6 +113,7 @@ final class LidAwakeController {
     private func tick() {
         // Something else (Terminal, another app) may have cleared the flag.
         guard PowerSystem.isSleepDisabled else {
+            restoreBrightness()
             refresh()
             return
         }
@@ -109,12 +123,41 @@ final class LidAwakeController {
             return
         }
 
-        // The panel normally goes dark on its own when the lid shuts; this makes sure.
-        // Skipped with an external display so a clamshell setup isn't blanked.
         let lidClosed = PowerSystem.isLidClosed
-        if lidClosed && !lidWasClosed && !PowerSystem.hasExternalDisplay {
-            PowerSystem.displaySleepNow()
+        if lidClosed && !lidWasClosed {
+            dimForClosedLid()
+        } else if lidClosed {
+            // macOS (e.g. auto-brightness) can raise it again; keep it at zero.
+            if let current = PowerSystem.builtinBrightness(), current > 0.001 {
+                log.notice("brightness crept back to \(current, privacy: .public); re-zeroing")
+                PowerSystem.setBuiltinBrightness(0)
+            }
+        } else if lidWasClosed {
+            log.notice("lid opened")
+            restoreBrightness()
         }
         lidWasClosed = lidClosed
+    }
+
+    /// With SleepDisabled set, closing the lid leaves the panel lit, so turn the
+    /// backlight down to zero and ask for display sleep as well.
+    private func dimForClosedLid() {
+        let current = PowerSystem.builtinBrightness()
+        if brightnessBeforeLidClose == nil, let current {
+            brightnessBeforeLidClose = current
+        }
+        let zeroed = PowerSystem.setBuiltinBrightness(0)
+        log.notice("lid closed; brightness was \(current ?? -1, privacy: .public), set to 0 ok=\(zeroed, privacy: .public)")
+        // Skipped with an external display so a clamshell setup isn't blanked.
+        if !PowerSystem.hasExternalDisplay {
+            PowerSystem.displaySleepNow()
+        }
+    }
+
+    private func restoreBrightness() {
+        guard let saved = brightnessBeforeLidClose else { return }
+        let ok = PowerSystem.setBuiltinBrightness(saved)
+        log.notice("restored brightness to \(saved, privacy: .public) ok=\(ok, privacy: .public)")
+        if ok { brightnessBeforeLidClose = nil }
     }
 }

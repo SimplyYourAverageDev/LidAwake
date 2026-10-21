@@ -89,6 +89,50 @@ enum PowerSystem {
         run("/usr/bin/pmset", ["displaysleepnow"])
     }
 
+    // MARK: Built-in display brightness
+
+    // Apple Silicon has no public API for built-in panel brightness, so this uses the
+    // private DisplayServices framework (same approach as Lunar, Hammerspoon, brightness CLI).
+    private typealias GetBrightness = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias SetBrightness = @convention(c) (CGDirectDisplayID, Float) -> Int32
+
+    nonisolated(unsafe) private static let displayServices = dlopen(
+        "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
+    private static let dsGetBrightness = dlsym(displayServices, "DisplayServicesGetBrightness")
+        .map { unsafeBitCast($0, to: GetBrightness.self) }
+    private static let dsSetBrightness = dlsym(displayServices, "DisplayServicesSetBrightness")
+        .map { unsafeBitCast($0, to: SetBrightness.self) }
+
+    /// The built-in panel can drop out of the online display list once the lid is shut,
+    /// so the last ID seen while it was online is reused.
+    nonisolated(unsafe) private static var lastBuiltinDisplayID: CGDirectDisplayID = 1
+
+    private static var builtinDisplayID: CGDirectDisplayID {
+        var count: UInt32 = 0
+        if CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 {
+            var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+            if CGGetOnlineDisplayList(count, &ids, &count) == .success,
+               let id = ids.prefix(Int(count)).first(where: { CGDisplayIsBuiltin($0) != 0 }) {
+                lastBuiltinDisplayID = id
+            }
+        }
+        return lastBuiltinDisplayID
+    }
+
+    /// Built-in panel brightness, 0...1, or nil if it can't be read.
+    static func builtinBrightness() -> Float? {
+        var value: Float = 0
+        guard let get = dsGetBrightness, get(builtinDisplayID, &value) == 0 else { return nil }
+        return value
+    }
+
+    /// Sets built-in panel brightness (0 turns the backlight off). Returns success.
+    @discardableResult
+    static func setBuiltinBrightness(_ value: Float) -> Bool {
+        guard let set = dsSetBrightness else { return false }
+        return set(builtinDisplayID, max(0, min(1, value))) == 0
+    }
+
     // MARK: Helpers
 
     private static func rootDomainBool(_ key: String) -> Bool? {
